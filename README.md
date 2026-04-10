@@ -30,6 +30,7 @@ vendor/
 Requires a C++14 compiler and Rust 1.70+.
 
 ```sh
+sudo apt-get install libclang-dev build-essential 
 git clone --recursive <repo-url>
 cd hap-sequel
 cargo build --release
