@@ -1,0 +1,8 @@
+[package]
+name = "nvcomp-sys"
+version = "0.1.0"
+edition = "2021"
+description = "FFI bindings to NVIDIA nvCOMP (Linux + CUDA only)"
+
+[target.'cfg(target_os = "linux")'.build-dependencies]
+bindgen = "0.71"

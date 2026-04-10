@@ -1,0 +1,30 @@
+# Build artifacts
+/target/
+
+# Test data / output
+testdata/
+*.tav
+
+# C/C++ build artifacts (from FFI sys crates)
+*.o
+*.a
+*.so
+*.dylib
+*.dll
+*.lib
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editors / IDEs
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+*.iml
+
+# Environment
+.env
+.env.*

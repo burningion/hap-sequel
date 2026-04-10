@@ -1,0 +1,18 @@
+[package]
+name = "tav-core"
+version = "0.1.0"
+edition = "2021"
+description = "Encoder/decoder pipeline for TAV video container"
+
+[features]
+default = ["cpu-zstd"]
+cpu-zstd = ["dep:zstd"]
+nvcomp = ["dep:nvcomp-sys", "dep:cudarc"]
+
+[dependencies]
+tav-format = { path = "../tav-format" }
+astcenc-sys = { path = "../astcenc-sys" }
+nvcomp-sys = { path = "../nvcomp-sys", optional = true }
+cudarc = { version = "0.12", optional = true }
+zstd = { version = "0.13", optional = true }
+thiserror = "2"

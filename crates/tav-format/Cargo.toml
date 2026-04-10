@@ -1,0 +1,10 @@
+[package]
+name = "tav-format"
+version = "0.1.0"
+edition = "2021"
+description = "Pure format types for the TAV (Thor Alpha Video) container"
+
+[dependencies]
+crc32fast = "1"
+byteorder = "1"
+bitflags = "2"

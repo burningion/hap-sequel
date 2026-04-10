@@ -1,0 +1,11 @@
+[package]
+name = "tav-cli"
+version = "0.1.0"
+edition = "2021"
+description = "CLI tool for TAV video container operations"
+
+[dependencies]
+tav-core = { path = "../tav-core" }
+tav-format = { path = "../tav-format" }
+clap = { version = "4", features = ["derive"] }
+indicatif = "0.17"

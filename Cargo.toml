@@ -1,0 +1,9 @@
+[workspace]
+members = [
+    "crates/tav-format",
+    "crates/astcenc-sys",
+    "crates/nvcomp-sys",
+    "crates/tav-core",
+    "crates/tav-cli",
+]
+resolver = "2"
