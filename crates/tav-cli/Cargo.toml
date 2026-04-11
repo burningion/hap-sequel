@@ -9,3 +9,4 @@ tav-core = { path = "../tav-core" }
 tav-format = { path = "../tav-format" }
 clap = { version = "4", features = ["derive"] }
 indicatif = "0.17"
+serde_json = "1"

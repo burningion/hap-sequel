@@ -52,6 +52,18 @@ tav-cli encode --synthetic gradient --frames 30 --width 1920 --height 1080 -o vi
 
 Options: `--block-size` (4x4, 5x5, 6x6, 8x8), `--compression` (none, zstd), `--quality` (fastest, fast, medium, thorough, exhaustive), `--fps`.
 
+### Convert an existing video file
+
+```sh
+tav-cli convert input.mp4 -o output.tav
+tav-cli convert input.mov --block-size 8x8 --quality fast -o output.tav
+tav-cli convert input.mp4 --size 1920x1080 --fps 30 -o output.tav
+```
+
+Auto-detects width, height, fps, and frame count from the source. Supports any format `ffmpeg` can decode (MP4, MOV, ProRes, MKV, image sequences, etc.). Use `--size WxH` to scale and `--fps N` to override the source frame rate.
+
+Requires `ffmpeg` and `ffprobe` in `PATH`. Install from https://ffmpeg.org/
+
 ### Inspect a file
 
 ```sh

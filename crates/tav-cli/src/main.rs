@@ -1,8 +1,9 @@
 use clap::{Parser, Subcommand, ValueEnum};
 use indicatif::{ProgressBar, ProgressStyle};
 use std::fs::File;
-use std::io::{BufReader, BufWriter, Cursor};
-use std::path::PathBuf;
+use std::io::{BufReader, BufWriter, Cursor, ErrorKind, Read};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use tav_core::astc::AstcQuality;
 use tav_core::decoder::TavDecoder;
@@ -93,6 +94,36 @@ enum Commands {
         /// Image height
         #[arg(long, default_value = "256")]
         height: u32,
+    },
+
+    /// Convert an existing video file to TAV format (requires ffmpeg + ffprobe in PATH)
+    Convert {
+        /// Input video file (MP4, MOV, ProRes, anything ffmpeg can decode)
+        input: PathBuf,
+
+        /// Output .tav file
+        #[arg(short, long)]
+        output: PathBuf,
+
+        /// ASTC block size
+        #[arg(long, default_value = "4x4")]
+        block_size: BlockSize,
+
+        /// Compression type
+        #[arg(long, default_value = "zstd")]
+        compression: CompressionArg,
+
+        /// ASTC quality preset
+        #[arg(long, default_value = "medium")]
+        quality: QualityArg,
+
+        /// Override detected FPS (default: use source video fps)
+        #[arg(long)]
+        fps: Option<u32>,
+
+        /// Override detected dimensions (format: WxH, e.g. 1920x1080)
+        #[arg(long)]
+        size: Option<String>,
     },
 }
 
@@ -416,6 +447,301 @@ fn cmd_roundtrip(
     Ok(())
 }
 
+#[derive(Debug)]
+struct VideoInfo {
+    width: u32,
+    height: u32,
+    fps_num: u32,
+    fps_den: u32,
+    frame_count: Option<u32>,
+}
+
+fn probe_video(path: &Path) -> Result<VideoInfo, Box<dyn std::error::Error>> {
+    let output = Command::new("ffprobe")
+        .args([
+            "-v",
+            "quiet",
+            "-print_format",
+            "json",
+            "-show_streams",
+            "-show_format",
+        ])
+        .arg(path)
+        .output()
+        .map_err(|e| -> Box<dyn std::error::Error> {
+            if e.kind() == ErrorKind::NotFound {
+                "ffprobe not found in PATH — install ffmpeg from https://ffmpeg.org/".into()
+            } else {
+                e.into()
+            }
+        })?;
+
+    if !output.status.success() {
+        return Err(format!(
+            "ffprobe failed for {}:\n{}",
+            path.display(),
+            String::from_utf8_lossy(&output.stderr)
+        )
+        .into());
+    }
+
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .map_err(|e| format!("failed to parse ffprobe JSON: {}", e))?;
+
+    let streams = json
+        .get("streams")
+        .and_then(|v| v.as_array())
+        .ok_or("ffprobe output missing 'streams' array")?;
+
+    let video_stream = streams
+        .iter()
+        .find(|s| s.get("codec_type").and_then(|c| c.as_str()) == Some("video"))
+        .ok_or_else(|| format!("no video stream found in {}", path.display()))?;
+
+    let width = video_stream
+        .get("width")
+        .and_then(|v| v.as_u64())
+        .ok_or("could not determine video width")? as u32;
+    let height = video_stream
+        .get("height")
+        .and_then(|v| v.as_u64())
+        .ok_or("could not determine video height")? as u32;
+
+    // r_frame_rate is a string like "30000/1001" or "30/1"
+    let rate_str = video_stream
+        .get("r_frame_rate")
+        .and_then(|v| v.as_str())
+        .ok_or("could not determine video frame rate")?;
+    let (fps_num, fps_den) = parse_rational(rate_str)
+        .ok_or_else(|| format!("could not parse r_frame_rate '{}'", rate_str))?;
+    if fps_num == 0 || fps_den == 0 {
+        return Err(format!("invalid frame rate '{}'", rate_str).into());
+    }
+
+    // nb_frames may be a string, "N/A", or missing for some containers
+    let frame_count = video_stream
+        .get("nb_frames")
+        .and_then(|v| v.as_str())
+        .and_then(|s| s.parse::<u32>().ok())
+        .or_else(|| {
+            // Fallback: duration × fps
+            let duration_str = video_stream
+                .get("duration")
+                .and_then(|v| v.as_str())
+                .or_else(|| {
+                    json.get("format")
+                        .and_then(|f| f.get("duration"))
+                        .and_then(|v| v.as_str())
+                })?;
+            let duration: f64 = duration_str.parse().ok()?;
+            let fps = fps_num as f64 / fps_den as f64;
+            Some((duration * fps).round() as u32)
+        });
+
+    Ok(VideoInfo {
+        width,
+        height,
+        fps_num,
+        fps_den,
+        frame_count,
+    })
+}
+
+fn parse_rational(s: &str) -> Option<(u32, u32)> {
+    let mut parts = s.split('/');
+    let num: u32 = parts.next()?.parse().ok()?;
+    let den: u32 = parts.next().unwrap_or("1").parse().ok()?;
+    Some((num, den))
+}
+
+fn parse_size(s: &str) -> Result<(u32, u32), Box<dyn std::error::Error>> {
+    let (w, h) = s
+        .split_once('x')
+        .ok_or_else(|| format!("invalid --size '{}', expected WxH (e.g. 1920x1080)", s))?;
+    let w: u32 = w
+        .parse()
+        .map_err(|_| format!("invalid width in --size '{}'", s))?;
+    let h: u32 = h
+        .parse()
+        .map_err(|_| format!("invalid height in --size '{}'", s))?;
+    if w == 0 || h == 0 {
+        return Err(format!("width and height must be > 0 in --size '{}'", s).into());
+    }
+    Ok((w, h))
+}
+
+fn cmd_convert(
+    input: PathBuf,
+    output: PathBuf,
+    block_size: BlockSize,
+    compression: CompressionArg,
+    quality: QualityArg,
+    fps_override: Option<u32>,
+    size_override: Option<String>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if !input.exists() {
+        return Err(format!("input file not found: {}", input.display()).into());
+    }
+
+    let info = probe_video(&input)?;
+
+    // Resolve output dimensions
+    let (width, height, scale_filter) = if let Some(s) = size_override.as_deref() {
+        let (w, h) = parse_size(s)?;
+        (w, h, Some(format!("scale={}:{}", w, h)))
+    } else {
+        (info.width, info.height, None)
+    };
+
+    // Resolve fps
+    let (fps_num, fps_den) = if let Some(fps) = fps_override {
+        (fps, 1)
+    } else {
+        (info.fps_num, info.fps_den)
+    };
+
+    let config = EncoderConfig {
+        width,
+        height,
+        pixel_format: block_size.to_pixel_format(),
+        compression: compression.to_compression(),
+        colorspace: Colorspace::Bt709,
+        alpha_mode: AlphaMode::Premultiplied,
+        quality: quality.to_quality(),
+        fps_num,
+        fps_den,
+    };
+
+    println!(
+        "Converting {} → {}",
+        input.display(),
+        output.display()
+    );
+    println!(
+        "  Source: {}x{} @ {}/{} fps{}",
+        info.width,
+        info.height,
+        info.fps_num,
+        info.fps_den,
+        info.frame_count
+            .map(|n| format!(" ({} frames)", n))
+            .unwrap_or_default()
+    );
+    if scale_filter.is_some() {
+        println!("  Scaling to: {}x{}", width, height);
+    }
+    if fps_override.is_some() {
+        println!("  FPS override: {}", fps_num);
+    }
+
+    let file = BufWriter::new(File::create(&output)?);
+    let mut encoder = TavEncoder::new(file, config)?;
+
+    // Spawn ffmpeg to decode to raw RGBA on stdout
+    let mut cmd = Command::new("ffmpeg");
+    cmd.arg("-nostdin")
+        .arg("-i")
+        .arg(&input);
+    if let Some(scale) = &scale_filter {
+        cmd.args(["-vf", scale]);
+    }
+    cmd.args(["-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"]);
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+
+    let mut child = cmd.spawn().map_err(|e| -> Box<dyn std::error::Error> {
+        if e.kind() == ErrorKind::NotFound {
+            "ffmpeg not found in PATH — install from https://ffmpeg.org/".into()
+        } else {
+            e.into()
+        }
+    })?;
+
+    // Drain stderr in a background thread to avoid pipe-buffer deadlock
+    let stderr = child.stderr.take().expect("stderr was piped");
+    let stderr_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = BufReader::new(stderr).read_to_end(&mut buf);
+        buf
+    });
+
+    let stdout = child.stdout.take().expect("stdout was piped");
+    let mut reader = BufReader::new(stdout);
+
+    let frame_size = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or("frame size overflow")?;
+    let mut buf = vec![0u8; frame_size];
+
+    let pb = if let Some(n) = info.frame_count {
+        let pb = ProgressBar::new(n as u64);
+        pb.set_style(
+            ProgressStyle::default_bar()
+                .template("{spinner:.green} [{bar:40.cyan/blue}] {pos}/{len} frames ({eta})")?
+                .progress_chars("#>-"),
+        );
+        pb
+    } else {
+        let pb = ProgressBar::new_spinner();
+        pb.set_style(
+            ProgressStyle::default_spinner()
+                .template("{spinner:.green} {pos} frames")?,
+        );
+        pb
+    };
+
+    let mut frames_encoded: u32 = 0;
+    loop {
+        match reader.read_exact(&mut buf) {
+            Ok(()) => {
+                encoder.encode_frame(&buf)?;
+                frames_encoded += 1;
+                pb.inc(1);
+            }
+            Err(e) if e.kind() == ErrorKind::UnexpectedEof => break,
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e.into());
+            }
+        }
+    }
+
+    let status = child.wait()?;
+    let stderr_bytes = stderr_handle.join().unwrap_or_default();
+
+    if !status.success() {
+        return Err(format!(
+            "ffmpeg exited with {}:\n{}",
+            status,
+            String::from_utf8_lossy(&stderr_bytes)
+        )
+        .into());
+    }
+
+    if frames_encoded == 0 {
+        return Err(format!(
+            "ffmpeg produced no frames — check that {} is a valid video file",
+            input.display()
+        )
+        .into());
+    }
+
+    encoder.finalize()?;
+    pb.finish_with_message("done");
+
+    println!(
+        "Encoded {} frames ({}x{} @ {}/{} fps) to {}",
+        frames_encoded,
+        width,
+        height,
+        fps_num,
+        fps_den,
+        output.display()
+    );
+    Ok(())
+}
+
 fn main() {
     let cli = Cli::parse();
 
@@ -439,6 +765,15 @@ fn main() {
             width,
             height,
         } => cmd_roundtrip(frames, width, height),
+        Commands::Convert {
+            input,
+            output,
+            block_size,
+            compression,
+            quality,
+            fps,
+            size,
+        } => cmd_convert(input, output, block_size, compression, quality, fps, size),
     };
 
     if let Err(e) = result {
