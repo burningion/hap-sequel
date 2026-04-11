@@ -6,6 +6,22 @@ pub trait FrameCompressor: Send {
     fn compress(&self, data: &[u8]) -> TavResult<Vec<u8>>;
     fn decompress(&self, data: &[u8], uncompressed_size: usize) -> TavResult<Vec<u8>>;
     fn compression_type(&self) -> Compression;
+
+    /// Decompress into a caller-provided buffer. Default impl allocates via
+    /// `decompress` then copies — backwards compatible. Impls should override
+    /// this for a true zero-alloc path on the playback hot loop.
+    fn decompress_into(&self, data: &[u8], out: &mut [u8]) -> TavResult<()> {
+        let v = self.decompress(data, out.len())?;
+        if v.len() != out.len() {
+            return Err(TavError::Decompression(format!(
+                "decompress_into: expected {} bytes, got {}",
+                out.len(),
+                v.len()
+            )));
+        }
+        out.copy_from_slice(&v);
+        Ok(())
+    }
 }
 
 /// No compression — pass through data unchanged.
@@ -22,6 +38,18 @@ impl FrameCompressor for NoneCompressor {
 
     fn compression_type(&self) -> Compression {
         Compression::None
+    }
+
+    fn decompress_into(&self, data: &[u8], out: &mut [u8]) -> TavResult<()> {
+        if data.len() != out.len() {
+            return Err(TavError::Decompression(format!(
+                "none decompress_into: input {} != output {}",
+                data.len(),
+                out.len()
+            )));
+        }
+        out.copy_from_slice(data);
+        Ok(())
     }
 }
 
@@ -55,19 +83,25 @@ impl FrameCompressor for CpuZstdCompressor {
 
     fn decompress(&self, data: &[u8], uncompressed_size: usize) -> TavResult<Vec<u8>> {
         let mut buf = vec![0u8; uncompressed_size];
-        let n = zstd::bulk::decompress_to_buffer(data, &mut buf)
-            .map_err(|e| TavError::Decompression(format!("zstd decompress: {}", e)))?;
-        if n != uncompressed_size {
-            return Err(TavError::Decompression(format!(
-                "zstd: expected {} bytes, got {}",
-                uncompressed_size, n
-            )));
-        }
+        self.decompress_into(data, &mut buf)?;
         Ok(buf)
     }
 
     fn compression_type(&self) -> Compression {
         Compression::Zstd
+    }
+
+    fn decompress_into(&self, data: &[u8], out: &mut [u8]) -> TavResult<()> {
+        let n = zstd::bulk::decompress_to_buffer(data, out)
+            .map_err(|e| TavError::Decompression(format!("zstd decompress: {}", e)))?;
+        if n != out.len() {
+            return Err(TavError::Decompression(format!(
+                "zstd: expected {} bytes, got {}",
+                out.len(),
+                n
+            )));
+        }
+        Ok(())
     }
 }
 

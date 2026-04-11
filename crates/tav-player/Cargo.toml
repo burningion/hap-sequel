@@ -1,0 +1,24 @@
+[package]
+name = "tav-player"
+version = "0.1.0"
+edition = "2021"
+description = "Low-latency Vulkan player for TAV video files"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "tav-play"
+path = "src/bin/tav-play.rs"
+
+[dependencies]
+tav-core = { path = "../tav-core" }
+tav-format = { path = "../tav-format" }
+ash = "0.38"
+ash-window = "0.13"
+raw-window-handle = "0.6"
+winit = "0.30"
+gpu-allocator = { version = "0.27", default-features = false, features = ["vulkan"] }
+memmap2 = "0.9"
+clap = { version = "4", features = ["derive"] }
+thiserror = "2"

@@ -139,6 +139,26 @@ impl<R: Read + Seek> TavReader<R> {
         Ok(data)
     }
 
+    /// Read the compressed data for a specific frame into a caller-provided
+    /// buffer, reusing its allocation across calls. `buf` is resized to the
+    /// frame's compressed size.
+    pub fn read_frame_into(&mut self, frame_index: u32, buf: &mut Vec<u8>) -> TavResult<()> {
+        if frame_index >= self.header.frame_count {
+            return Err(TavError::FrameOutOfRange {
+                index: frame_index,
+                count: self.header.frame_count,
+            });
+        }
+
+        let entry = &self.index.entries[frame_index as usize];
+        self.reader.seek(SeekFrom::Start(entry.offset))?;
+
+        buf.resize(entry.compressed_size as usize, 0);
+        self.reader.read_exact(buf)?;
+
+        Ok(())
+    }
+
     /// Get the index entry for a frame.
     pub fn frame_entry(&self, frame_index: u32) -> TavResult<&FrameIndexEntry> {
         if frame_index >= self.header.frame_count {

@@ -5,5 +5,6 @@ members = [
     "crates/nvcomp-sys",
     "crates/tav-core",
     "crates/tav-cli",
+    "crates/tav-player",
 ]
 resolver = "2"

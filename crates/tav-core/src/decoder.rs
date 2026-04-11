@@ -36,18 +36,42 @@ impl<R: Read + Seek> TavDecoder<R> {
 
     /// Decode a single frame, returning the raw ASTC block data (uncompressed).
     pub fn decode_frame(&mut self, frame_index: u32) -> TavResult<Vec<u8>> {
+        let mut scratch = Vec::new();
+        let mut out = Vec::new();
+        self.decode_frame_into(frame_index, &mut scratch, &mut out)?;
+        Ok(out)
+    }
+
+    /// Decode a single frame into a caller-provided buffer, reusing
+    /// allocations across calls. `scratch` holds the compressed bytes;
+    /// `out` is resized to the uncompressed frame size.
+    pub fn decode_frame_into(
+        &mut self,
+        frame_index: u32,
+        scratch: &mut Vec<u8>,
+        out: &mut Vec<u8>,
+    ) -> TavResult<()> {
         let entry = *self.reader.frame_entry(frame_index)?;
-        let compressed = self.reader.read_frame(frame_index)?;
+        self.reader.read_frame_into(frame_index, scratch)?;
+
+        let uncompressed = entry.uncompressed_size as usize;
+        out.resize(uncompressed, 0);
 
         if self.reader.header.compression == Compression::None {
-            return Ok(compressed);
+            if scratch.len() != uncompressed {
+                return Err(TavError::InvalidFile(format!(
+                    "frame {} compressed_size {} != uncompressed_size {} with Compression::None",
+                    frame_index,
+                    scratch.len(),
+                    uncompressed
+                )));
+            }
+            out.copy_from_slice(scratch);
+        } else {
+            self.decompressor.decompress_into(scratch, out)?;
         }
 
-        let decompressed = self
-            .decompressor
-            .decompress(&compressed, entry.uncompressed_size as usize)?;
-
-        Ok(decompressed)
+        Ok(())
     }
 
     /// Validate the integrity of the file: check all frame sizes match expectations.

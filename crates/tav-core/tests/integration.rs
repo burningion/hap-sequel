@@ -161,6 +161,41 @@ fn astc_encode_decode_preserves_size() {
 }
 
 #[test]
+fn decode_frame_into_matches_decode_frame() {
+    // Zstd path
+    let width = 64;
+    let height = 64;
+    let config = EncoderConfig::new(width, height);
+    let frames: Vec<Vec<u8>> = (0..5).map(|i| test_patterns::noise(width, height, i)).collect();
+    let data = encode_to_memory(config, &frames);
+
+    let mut decoder_a = TavDecoder::open(Cursor::new(data.clone())).unwrap();
+    let mut decoder_b = TavDecoder::open(Cursor::new(data)).unwrap();
+
+    let mut scratch = Vec::new();
+    let mut out = Vec::new();
+    for i in 0..5 {
+        let expected = decoder_a.decode_frame(i).unwrap();
+        decoder_b.decode_frame_into(i, &mut scratch, &mut out).unwrap();
+        assert_eq!(out, expected, "frame {} mismatch under Compression::Zstd", i);
+    }
+
+    // None path
+    let mut config = EncoderConfig::new(width, height);
+    config.compression = Compression::None;
+    let data = encode_to_memory(config, &frames);
+
+    let mut decoder_a = TavDecoder::open(Cursor::new(data.clone())).unwrap();
+    let mut decoder_b = TavDecoder::open(Cursor::new(data)).unwrap();
+
+    for i in 0..5 {
+        let expected = decoder_a.decode_frame(i).unwrap();
+        decoder_b.decode_frame_into(i, &mut scratch, &mut out).unwrap();
+        assert_eq!(out, expected, "frame {} mismatch under Compression::None", i);
+    }
+}
+
+#[test]
 fn footer_header_consistency() {
     let config = EncoderConfig::new(64, 64);
     let frames: Vec<Vec<u8>> = (0..3).map(|i| test_patterns::noise(64, 64, i)).collect();
