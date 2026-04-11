@@ -88,6 +88,30 @@ tav-cli decode video.tav -o frames/
 tav-cli roundtrip --frames 10 --width 256 --height 256
 ```
 
+## Playback
+
+`tav-player` is a low-latency Vulkan 1.3 player that uploads each frame's raw ASTC blocks directly into a GPU texture — no CPU ASTC decode. On Jetson AGX Thor (primary target) it uses the native Vulkan driver; on macOS it runs via MoltenVK.
+
+```sh
+tav-play /path/to/video.tav
+```
+
+For minimum playback latency, encode with `--compression none` — the player `mmap`s the file and does one `memcpy` straight into a persistent Vulkan staging buffer, skipping CPU decompression entirely:
+
+```sh
+tav-cli convert input.mp4 --compression none -o playback.tav
+tav-play playback.tav
+```
+
+Zstd-compressed files also play — the player reuses a scratch buffer via the zero-alloc `decode_frame_into` API. For absolute lowest latency stick with `--compression none`.
+
+### Requirements
+
+- **Jetson / Linux:** `sudo apt install libvulkan1 libvulkan-dev vulkan-tools vulkan-validationlayers glslang-tools`
+- **macOS:** LunarG Vulkan SDK from https://vulkan.lunarg.com/ and `brew install glslang`
+
+The player uses `MAILBOX` present mode when available (falls back to `FIFO`), two frames in flight, and Vulkan 1.3 `dynamic_rendering`. Validation layers are enabled automatically in debug builds; pass `--validation` on a release build to opt in.
+
 ## File Format
 
 All values are little-endian.

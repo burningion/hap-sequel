@@ -44,6 +44,7 @@ impl VkContext {
             .engine_version(0)
             .api_version(vk::API_VERSION_1_3);
 
+        #[allow(unused_mut)]
         let mut extension_names =
             ash_window::enumerate_required_extensions(display_handle)?.to_vec();
 
@@ -112,6 +113,7 @@ impl VkContext {
             .queue_family_index(queue_family_index)
             .queue_priorities(&queue_priorities)];
 
+        #[allow(unused_mut)]
         let mut device_extensions: Vec<*const c_char> = vec![khr::swapchain::NAME.as_ptr()];
         #[cfg(target_os = "macos")]
         {

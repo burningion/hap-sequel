@@ -23,6 +23,9 @@ pub enum PlayerError {
     #[error("winit event loop: {0}")]
     WinitEventLoop(#[from] winit::error::EventLoopError),
 
+    #[error("window handle: {0}")]
+    HandleError(#[from] raw_window_handle::HandleError),
+
     #[error("{0}")]
     Msg(String),
 }
