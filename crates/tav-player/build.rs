@@ -12,7 +12,11 @@ fn main() {
         PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let shaders_dir = manifest_dir.join("shaders");
 
-    for (src_name, stage) in [("fullscreen.vert", "vert"), ("fullscreen.frag", "frag")] {
+    for (src_name, stage) in [
+        ("fullscreen.vert", "vert"),
+        ("fullscreen.frag", "frag"),
+        ("quad.vert", "vert"),
+    ] {
         let src = shaders_dir.join(src_name);
         let out = out_dir.join(format!("{}.spv", src_name));
 
