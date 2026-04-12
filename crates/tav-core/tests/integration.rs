@@ -209,3 +209,122 @@ fn footer_header_consistency() {
     assert_eq!(header.index_offset, footer.index_offset);
     assert_eq!(footer.magic, MAGIC);
 }
+
+#[test]
+fn roundtrip_gradient_alpha_premultiplied() {
+    let width = 64;
+    let height = 64;
+    let config = EncoderConfig::new(width, height);
+    // Default config uses AlphaMode::Premultiplied
+    let frames: Vec<Vec<u8>> = (0..3)
+        .map(|_| test_patterns::gradient_alpha(width, height))
+        .collect();
+
+    let data = encode_to_memory(config, &frames);
+    let mut decoder = TavDecoder::open(Cursor::new(data)).unwrap();
+
+    assert_eq!(decoder.header().alpha_mode, AlphaMode::Premultiplied);
+    assert_eq!(decoder.frame_count(), 3);
+    assert_eq!(decoder.header().width, width);
+    assert_eq!(decoder.header().height, height);
+
+    let expected_size = compute_uncompressed_frame_size(width, height, PixelFormat::Astc4x4);
+    for i in 0..3 {
+        let block_data = decoder.decode_frame(i).unwrap();
+        assert_eq!(block_data.len() as u64, expected_size);
+    }
+
+    decoder.validate().unwrap();
+}
+
+#[test]
+fn roundtrip_gradient_alpha_straight() {
+    let width = 32;
+    let height = 32;
+    let mut config = EncoderConfig::new(width, height);
+    config.alpha_mode = AlphaMode::Straight;
+
+    let frames = vec![test_patterns::gradient_alpha(width, height)];
+    let data = encode_to_memory(config, &frames);
+
+    let mut decoder = TavDecoder::open(Cursor::new(data)).unwrap();
+
+    assert_eq!(decoder.header().alpha_mode, AlphaMode::Straight);
+    assert_eq!(decoder.frame_count(), 1);
+
+    decoder.validate().unwrap();
+}
+
+#[test]
+fn alpha_mode_survives_header_roundtrip() {
+    for mode in [AlphaMode::Premultiplied, AlphaMode::Straight] {
+        let mut config = EncoderConfig::new(16, 16);
+        config.alpha_mode = mode;
+
+        let frames = vec![test_patterns::gradient_alpha(16, 16)];
+        let data = encode_to_memory(config, &frames);
+
+        let decoder = TavDecoder::open(Cursor::new(data)).unwrap();
+        assert_eq!(
+            decoder.header().alpha_mode, mode,
+            "alpha_mode {:?} not preserved through encode/decode",
+            mode
+        );
+    }
+}
+
+#[test]
+fn roundtrip_alpha_data_preserved() {
+    use tav_core::padding::next_multiple;
+
+    let width = 64u32;
+    let height = 64u32;
+    let num_frames = 5u32;
+
+    let config = EncoderConfig::new(width, height);
+    let frames: Vec<Vec<u8>> = (0..num_frames)
+        .map(|i| test_patterns::moving_alpha(width, height, i, num_frames))
+        .collect();
+
+    let data = encode_to_memory(config, &frames);
+    let mut decoder = TavDecoder::open(Cursor::new(data)).unwrap();
+
+    assert_eq!(decoder.header().alpha_mode, AlphaMode::Premultiplied);
+
+    // Decode ASTC blocks back to RGBA and verify alpha has variation
+    let (bw, bh) = decoder.header().pixel_format.block_dimensions();
+    let padded_w = next_multiple(width, bw);
+    let padded_h = next_multiple(height, bh);
+    let mut astc_codec = AstcEncoder::new(bw, bh, AstcQuality::Fastest).unwrap();
+
+    for i in 0..num_frames {
+        let astc_data = decoder.decode_frame(i).unwrap();
+        let rgba = astc_codec.decode(&astc_data, padded_w, padded_h).unwrap();
+
+        // Collect alpha values from the original (non-padded) region
+        let mut min_alpha = 255u8;
+        let mut max_alpha = 0u8;
+        for y in 0..height {
+            for x in 0..width {
+                let offset = ((y * padded_w + x) * 4 + 3) as usize;
+                let a = rgba[offset];
+                min_alpha = min_alpha.min(a);
+                max_alpha = max_alpha.max(a);
+            }
+        }
+
+        // The moving disc pattern has fully-transparent background (alpha ~0)
+        // and a semi-transparent disc (alpha up to ~180).
+        // ASTC is lossy, so allow tolerance, but the range must be meaningful.
+        assert!(
+            min_alpha < 30,
+            "frame {}: min alpha {} should be near 0 (transparent background)",
+            i, min_alpha
+        );
+        assert!(
+            max_alpha > 100,
+            "frame {}: max alpha {} should be well above 0 (disc region)",
+            i, max_alpha
+        );
+    }
+}

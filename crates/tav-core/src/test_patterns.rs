@@ -92,6 +92,46 @@ pub fn gradient_alpha(width: u32, height: u32) -> Vec<u8> {
     buf
 }
 
+/// Generate a frame with a moving semi-transparent disc against a transparent background.
+///
+/// `frame` and `num_frames` control the disc's horizontal position (moves left to right).
+/// Background: fully transparent (RGBA = 0,0,0,0).
+/// Disc center: bright color with alpha ~180, smooth falloff at edges.
+/// Each frame produces a different image, suitable for testing animated alpha content.
+pub fn moving_alpha(width: u32, height: u32, frame: u32, num_frames: u32) -> Vec<u8> {
+    let mut buf = vec![0u8; (width * height * 4) as usize];
+    let radius = (width.min(height) as f32) * 0.3;
+    // Disc center moves from 25% to 75% of width across frames
+    let t = if num_frames > 1 {
+        frame as f32 / (num_frames as f32 - 1.0)
+    } else {
+        0.5
+    };
+    let cx = width as f32 * (0.25 + 0.5 * t);
+    let cy = height as f32 * 0.5;
+
+    for y in 0..height {
+        for x in 0..width {
+            let dx = x as f32 - cx;
+            let dy = y as f32 - cy;
+            let dist = (dx * dx + dy * dy).sqrt();
+            let offset = ((y * width + x) * 4) as usize;
+
+            if dist < radius {
+                // Smooth falloff: 1.0 at center, 0.0 at edge
+                let falloff = 1.0 - (dist / radius);
+                let alpha = (falloff * 180.0).round().min(255.0) as u8;
+                buf[offset] = 64;      // R
+                buf[offset + 1] = 200; // G
+                buf[offset + 2] = 128; // B
+                buf[offset + 3] = alpha;
+            }
+            // else: stays (0,0,0,0) — fully transparent
+        }
+    }
+    buf
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
